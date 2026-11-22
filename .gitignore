@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+data/*.db
+data/cache/
+artifacts/models/
+artifacts/pipeline.log
