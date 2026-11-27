@@ -1,0 +1,75 @@
+name: agri-hedge
+
+x-app: &app
+  build: .
+  image: agri-hedge:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-agri}:${POSTGRES_PASSWORD:-agri}@postgres:5432/${POSTGRES_DB:-agri_hedge}
+    AGRI_ARTIFACTS_DIR: /app/artifacts
+    AGRI_DATA_DIR: /app/data
+  volumes:
+    - ./artifacts:/app/artifacts
+    - ./data:/app/data
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agri}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agri}
+      POSTGRES_DB: ${POSTGRES_DB:-agri_hedge}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *app
+    command: ["uvicorn", "agri_hedge.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 40s
+      retries: 10
+
+  dashboard:
+    <<: *app
+    command: ["streamlit", "run", "src/agri_hedge/dashboard/app.py", "--server.port", "8501",
+              "--server.address", "0.0.0.0", "--server.headless", "true"]
+    environment:
+      API_URL: http://api:8000
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-agri}:${POSTGRES_PASSWORD:-agri}@postgres:5432/${POSTGRES_DB:-agri_hedge}
+      AGRI_ARTIFACTS_DIR: /app/artifacts
+      AGRI_DATA_DIR: /app/data
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 10
+
+  # One-off: `docker compose --profile train run --rm pipeline` regenerates artifacts/.
+  pipeline:
+    <<: *app
+    profiles: ["train"]
+    command: ["python", "scripts/run_pipeline.py"]
+
+volumes:
+  pgdata:
